@@ -28,6 +28,8 @@ const HEALTH_STARTUP_GRACE_MS = 3_000;
 const CRON_STARTUP_GRACE_MS = 4_000;
 const ALERT_COOLDOWN_MS = 30 * 60_000;         // 30min between repeat log alerts
 const MAX_RESTARTS_PER_HOUR = 6;
+const PGDATA = '/data/data/com.termux/files/usr/var/lib/postgresql';
+const PG_STARTUP_GRACE_MS = 6_000;
 
 // ── Env ─────────────────────────────────────────────────────
 function loadEnv() {
@@ -47,6 +49,15 @@ const ENV = loadEnv();
 
 // ── Services to supervise (Termux/Android subset) ───────────
 const SERVICES = [
+  {
+    name: 'pg',
+    cmd: 'postgres',
+    args: ['-D', PGDATA, '-p', '5432'],
+    cwd: '/data/data/com.termux/files/usr',
+    healthCheck: () => checkPg(),
+    startupGrace: PG_STARTUP_GRACE_MS,
+    maxRestartsPerHour: MAX_RESTARTS_PER_HOUR,
+  },
   {
     name: 'relay',
     cmd: 'node',
@@ -72,6 +83,24 @@ const SERVICES = [
     cwd: RELAY_DIR,
     healthCheck: () => checkProcessByScript('cron-engine-v2.mjs'),
     startupGrace: CRON_STARTUP_GRACE_MS,
+    maxRestartsPerHour: MAX_RESTARTS_PER_HOUR,
+  },
+  {
+    name: 'cuttlefish-mcp',
+    cmd: 'node',
+    args: ['cuttlefish-mcp.mjs', '--http', '--port', '3120'],
+    cwd: RELAY_DIR,
+    healthCheck: () => checkHttp('http://127.0.0.1:3120/health', 2000),
+    startupGrace: 4_000,
+    maxRestartsPerHour: MAX_RESTARTS_PER_HOUR,
+  },
+  {
+    name: 'suite-mcp',
+    cmd: 'node',
+    args: ['xmrtdao-suite-mcp.mjs', '--http', '--port', '3121'],
+    cwd: RELAY_DIR,
+    healthCheck: () => checkHttp('http://127.0.0.1:3121/health', 2000),
+    startupGrace: 4_000,
     maxRestartsPerHour: MAX_RESTARTS_PER_HOUR,
   },
 ];
@@ -125,6 +154,14 @@ function checkProcessByScript(scriptName) {
   try {
     const out = execFileSync('pgrep', ['-f', scriptName], { encoding: 'utf8', timeout: 5000 });
     return out.trim().length > 0;
+  } catch { return false; }
+}
+
+// pg_ctl status exits 0 when the cluster is up, non-zero otherwise.
+function checkPg() {
+  try {
+    execFileSync('pg_ctl', ['-D', PGDATA, 'status'], { encoding: 'utf8', timeout: 5000 });
+    return true;
   } catch { return false; }
 }
 
